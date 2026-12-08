@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel (Render + Firebase)</title>
+  <link rel="stylesheet" href="../assets/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="../public/index.html" class="brand">Video Link Hub (Admin)</a>
+    <nav class="nav-links">
+      <a href="../public/index.html">Public</a>
+      <a href="../profile/index.html">Profile</a>
+      <a href="./index.html">Admin</a>
+      <button id="logoutBtn" class="btn btn-danger" type="button">Logout</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="guardMsgPanel" class="panel">
+      <h2>Admin Access Check</h2>
+      <p id="guardText" class="msg">যাচাই করা হচ্ছে...</p>
+    </section>
+
+    <section id="adminWorkspace" style="display:none;">
+      <div class="panel">
+        <h2>নতুন লিংক যোগ করুন</h2>
+        <p class="msg" id="backendModeInfo"></p>
+        <div class="field-group">
+          <input type="url" id="videoUrlInput" placeholder="ভিডিও বা Drive লিংক পেস্ট করুন" required />
+          <input type="text" id="customTitleInput" placeholder="কাস্টম টাইটেল (ফাঁকা রাখলে অটো আসবে)" />
+          <input type="url" id="customThumbInput" placeholder="Drive / কাস্টম থাম্বনেইল URL (ঐচ্ছিক)" />
+          <select id="categorySelect">
+            <option value="general">General</option>
+            <option value="featured">Featured</option>
+            <option value="archive">Archive</option>
+          </select>
+        </div>
+        <div style="margin-top:14px;">
+          <button id="addVideoBtn" class="btn btn-primary" type="button">Save Link</button>
+        </div>
+        <div id="adminMsg" class="msg"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Saved Links Manage</h3>
+        <div id="adminList" class="grid" style="margin-top:14px;"></div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { auth, db } from "../assets/js/firebase-config.js";
+    import {
+      collection, addDoc, deleteDoc, doc, query, orderBy, getDocs, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import {
+      watchAuthAndRole, logoutUser, isBackendConfigured, apiRequest,
+      fetchVideoMetaFallback, normalizeMediaUrl, makeFallbackThumb, escapeHtml
+    } from "../assets/js/common.js";
+
+    document.getElementById("logoutBtn").addEventListener("click", () => logoutUser("../login/index.html"));
+
+    watchAuthAndRole(({ user, role }) => {
+      const guardPanel = document.getElementById("guardMsgPanel");
+      const guardText = document.getElementById("guardText");
+      const workspace = document.getElementById("adminWorkspace");
+      const modeInfo = document.getElementById("backendModeInfo");
+
+      if (!user) {
+        guardPanel.style.display = "block";
+        workspace.style.display = "none";
+        guardText.innerHTML = `Admin প্যানেলে প্রবেশ করতে আগে <a href="../login/index.html" style="color:var(--accent);">Login করুন</a>।`;
+        return;
+      }
+
+      if (role !== "admin") {
+        guardPanel.style.display = "block";
+        workspace.style.display = "none";
+        guardText.innerHTML = `আপনার অ্যাকাউন্টের role হলো <b>${escapeHtml(role)}</b>। Firestore-এর <code>users/${escapeHtml(user.uid)}</code> ডকুমেন্টে <code>role: "admin"</code> সেট করলে Admin Panel আনলক হবে।`;
+        return;
+      }
+
+      guardPanel.style.display = "none";
+      workspace.style.display = "block";
+      modeInfo.textContent = isBackendConfigured()
+        ? "Connected Mode: Render Backend API (/api/metadata, /api/videos)"
+        : "Direct Mode: Firebase Firestore (assets/js/firebase-config.js-এ Render URL বসালে Render API চালু হবে)";
+      loadAdminVideos();
+    });
+
+    document.getElementById("addVideoBtn").addEventListener("click", async () => {
+      const url = document.getElementById("videoUrlInput").value.trim();
+      const customTitle = document.getElementById("customTitleInput").value.trim();
+      const customThumb = normalizeMediaUrl(document.getElementById("customThumbInput").value.trim());
+      const category = document.getElementById("categorySelect").value;
+      const adminMsg = document.getElementById("adminMsg");
+      const btn = document.getElementById("addVideoBtn");
+
+      if (!url) {
+        adminMsg.className = "msg err";
+        adminMsg.textContent = "আগে একটি লিংক দিন।";
+        return;
+      }
+
+      btn.disabled = true;
+      adminMsg.className = "msg";
+      adminMsg.textContent = "মেটাডাটা ও থাম্বনেইল আনা হচ্ছে...";
+
+      try {
+        let meta = { title: "", thumbnail: "" };
+        if (isBackendConfigured()) {
+          meta = await apiRequest("/api/metadata", {
+            method: "POST",
+            body: JSON.stringify({ url })
+          });
+        } else {
+          meta = await fetchVideoMetaFallback(url);
+        }
+
+        const finalTitle = customTitle || meta.title || url;
+        const finalThumb = customThumb || normalizeMediaUrl(meta.thumbnail) || makeFallbackThumb(finalTitle);
+
+        if (isBackendConfigured()) {
+          await apiRequest("/api/videos", {
+            method: "POST",
+            body: JSON.stringify({ url, title: finalTitle, thumbnail: finalThumb, category })
+          });
+        } else {
+          await addDoc(collection(db, "videos"), {
+            url,
+            title: finalTitle,
+            thumbnail: finalThumb,
+            category,
+            createdBy: auth.currentUser ? auth.currentUser.uid : "",
+            createdAt: serverTimestamp()
+          });
+        }
+
+        document.getElementById("videoUrlInput").value = "";
+        document.getElementById("customTitleInput").value = "";
+        document.getElementById("customThumbInput").value = "";
+        adminMsg.className = "msg ok";
+        adminMsg.textContent = "লিংক সফলভাবে সেভ হয়েছে।";
+        loadAdminVideos();
+      } catch (err) {
+        adminMsg.className = "msg err";
+        adminMsg.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function loadAdminVideos() {
+      const listEl = document.getElementById("adminList");
+      let items = [];
+      if (isBackendConfigured()) {
+        const data = await apiRequest("/api/videos");
+        items = data.videos || [];
+      } else {
+        const q = query(collection(db, "videos"), orderBy("createdAt", "desc"));
+        const snap = await getDocs(q);
+        items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      }
+
+      if (!items.length) {
+        listEl.innerHTML = `<p class="msg">কোনো লিংক নেই।</p>`;
+        return;
+      }
+
+      listEl.innerHTML = items.map(v => `
+        <article class="card">
+          <img src="${v.thumbnail || makeFallbackThumb(v.title)}" alt="Thumbnail" class="thumb" onerror="this.src='${makeFallbackThumb(v.title)}'" />
+          <div class="card-body">
+            <div>
+              <div class="card-title">${escapeHtml(v.title)}</div>
+              <div class="card-meta">Category: ${escapeHtml(v.category || "general")}</div>
+            </div>
+            <div class="card-actions">
+              <a href="${escapeHtml(v.url)}" target="_blank" rel="noopener noreferrer" class="btn">Open</a>
+              <button class="btn btn-danger" data-del="${v.id}">Delete</button>
+            </div>
+          </div>
+        </article>
+      `).join("");
+
+      listEl.querySelectorAll("[data-del]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.del;
+          if (isBackendConfigured()) {
+            await apiRequest(`/api/videos/${id}`, { method: "DELETE" });
+          } else {
+            await deleteDoc(doc(db, "videos", id));
+          }
+          loadAdminVideos();
+        });
+      });
+    }
+  </script>
+</body>
+</html>

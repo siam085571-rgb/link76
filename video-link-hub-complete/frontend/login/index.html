@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login & Register</title>
+  <link rel="stylesheet" href="../assets/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="../public/index.html" class="brand">Video Link Hub</a>
+    <nav class="nav-links">
+      <a href="../public/index.html">Public</a>
+      <a href="../profile/index.html">Profile</a>
+      <a href="../admin/index.html">Admin</a>
+    </nav>
+  </header>
+
+  <main class="container" style="max-width: 480px;">
+    <section class="panel">
+      <h2 id="formTitle">Login</h2>
+      <p class="msg">Firebase Email/Password দিয়ে লগইন বা নতুন অ্যাকাউন্ট তৈরি করুন।</p>
+
+      <div class="field-group" style="grid-template-columns: 1fr;">
+        <input type="email" id="emailInput" placeholder="Email ঠিকানা" required />
+        <input type="password" id="passwordInput" placeholder="Password (কমপক্ষে ৬ অক্ষর)" required />
+      </div>
+
+      <div style="display:flex; gap:10px; margin-top:14px; flex-wrap:wrap;">
+        <button id="submitBtn" class="btn btn-primary">Login</button>
+        <button id="toggleModeBtn" class="btn" type="button">নতুন অ্যাকাউন্ট খুলুন</button>
+      </div>
+
+      <div id="authMsg" class="msg"></div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { auth, db } from "../assets/js/firebase-config.js";
+    import { signInWithEmailAndPassword, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    let isRegister = false;
+    const formTitle = document.getElementById("formTitle");
+    const submitBtn = document.getElementById("submitBtn");
+    const toggleModeBtn = document.getElementById("toggleModeBtn");
+    const msgEl = document.getElementById("authMsg");
+
+    toggleModeBtn.addEventListener("click", () => {
+      isRegister = !isRegister;
+      formTitle.textContent = isRegister ? "Create Account" : "Login";
+      submitBtn.textContent = isRegister ? "Register" : "Login";
+      toggleModeBtn.textContent = isRegister ? "আগে থেকেই অ্যাকাউন্ট আছে? Login" : "নতুন অ্যাকাউন্ট খুলুন";
+      msgEl.textContent = "";
+    });
+
+    submitBtn.addEventListener("click", async () => {
+      const email = document.getElementById("emailInput").value.trim();
+      const pass = document.getElementById("passwordInput").value;
+      if (!email || !pass) {
+        msgEl.className = "msg err";
+        msgEl.textContent = "Email এবং Password দিন।";
+        return;
+      }
+
+      submitBtn.disabled = true;
+      msgEl.className = "msg";
+      msgEl.textContent = "প্রসেস হচ্ছে...";
+
+      try {
+        if (isRegister) {
+          const cred = await createUserWithEmailAndPassword(auth, email, pass);
+          await setDoc(doc(db, "users", cred.user.uid), {
+            email: cred.user.email,
+            displayName: email.split("@")[0],
+            role: "user",
+            createdAt: serverTimestamp()
+          }, { merge: true });
+        } else {
+          await signInWithEmailAndPassword(auth, email, pass);
+        }
+        window.location.href = "../profile/index.html";
+      } catch (err) {
+        msgEl.className = "msg err";
+        msgEl.textContent = err.message;
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

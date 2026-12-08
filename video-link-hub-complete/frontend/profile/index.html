@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Profile</title>
+  <link rel="stylesheet" href="../assets/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="../public/index.html" class="brand">Video Link Hub (Profile)</a>
+    <nav class="nav-links">
+      <a href="../public/index.html">Public</a>
+      <a href="./index.html">Profile</a>
+      <a href="../admin/index.html">Admin</a>
+      <button id="logoutBtn" class="btn btn-danger" type="button">Logout</button>
+    </nav>
+  </header>
+
+  <main class="container" style="max-width: 680px;">
+    <section class="panel">
+      <h2>User Profile</h2>
+      <div id="profileStatus" class="msg">লোড হচ্ছে...</div>
+
+      <div id="profileFormArea" style="display:none; margin-top:16px;">
+        <div style="display:flex; align-items:center; gap:14px; margin-bottom:14px;">
+          <img id="avatarPreview" src="" alt="Avatar" style="width:68px; height:68px; border-radius:50%; object-fit:cover; border:2px solid var(--accent); background:#0b1220;" />
+          <div>
+            <div id="userEmailText" style="font-weight:600;"></div>
+            <div id="userRoleText" class="card-meta"></div>
+          </div>
+        </div>
+
+        <div class="field-group" style="grid-template-columns: 1fr;">
+          <input type="text" id="displayNameInput" placeholder="Display Name" />
+          <input type="url" id="photoUrlInput" placeholder="Avatar / Google Drive Image URL" />
+          <textarea id="bioInput" rows="3" placeholder="Bio লিখুন..."></textarea>
+        </div>
+
+        <div style="margin-top:14px;">
+          <button id="saveProfileBtn" class="btn btn-primary" type="button">Profile Save</button>
+        </div>
+        <div id="saveMsg" class="msg"></div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { db } from "../assets/js/firebase-config.js";
+    import { doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import { watchAuthAndRole, logoutUser, normalizeMediaUrl, makeFallbackThumb } from "../assets/js/common.js";
+
+    let currentUid = null;
+
+    document.getElementById("logoutBtn").addEventListener("click", () => logoutUser("../login/index.html"));
+
+    watchAuthAndRole(({ user, role, profile }) => {
+      const statusEl = document.getElementById("profileStatus");
+      const formArea = document.getElementById("profileFormArea");
+
+      if (!user) {
+        statusEl.innerHTML = `আপনি লগইন অবস্থায় নেই। <a href="../login/index.html" style="color:var(--accent);">Login করুন</a>`;
+        formArea.style.display = "none";
+        return;
+      }
+
+      currentUid = user.uid;
+      statusEl.textContent = "";
+      formArea.style.display = "block";
+
+      document.getElementById("userEmailText").textContent = user.email;
+      document.getElementById("userRoleText").textContent = `Role: ${role} | UID: ${user.uid}`;
+      document.getElementById("displayNameInput").value = profile.displayName || "";
+      document.getElementById("photoUrlInput").value = profile.photoURL || "";
+      document.getElementById("bioInput").value = profile.bio || "";
+      document.getElementById("avatarPreview").src = normalizeMediaUrl(profile.photoURL) || makeFallbackThumb(profile.displayName || "User");
+    });
+
+    document.getElementById("saveProfileBtn").addEventListener("click", async () => {
+      if (!currentUid) return;
+      const saveMsg = document.getElementById("saveMsg");
+      const displayName = document.getElementById("displayNameInput").value.trim();
+      const photoURL = normalizeMediaUrl(document.getElementById("photoUrlInput").value.trim());
+      const bio = document.getElementById("bioInput").value.trim();
+
+      try {
+        await setDoc(doc(db, "users", currentUid), {
+          displayName,
+          photoURL,
+          bio,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+        document.getElementById("avatarPreview").src = photoURL || makeFallbackThumb(displayName || "User");
+        saveMsg.className = "msg ok";
+        saveMsg.textContent = "প্রোফাইল সেভ হয়েছে।";
+      } catch (err) {
+        saveMsg.className = "msg err";
+        saveMsg.textContent = err.message;
+      }
+    });
+  </script>
+</body>
+</html>

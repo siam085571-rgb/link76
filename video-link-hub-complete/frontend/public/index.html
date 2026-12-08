@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Public Video Link Hub</title>
+  <link rel="stylesheet" href="../assets/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="./index.html" class="brand">Video Link Hub</a>
+    <nav class="nav-links">
+      <a href="./index.html">Public</a>
+      <a href="../profile/index.html">Profile</a>
+      <a href="../admin/index.html">Admin</a>
+      <a href="../login/index.html" id="authActionLink">Login</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="panel">
+      <h2>Public Link Library</h2>
+      <p class="msg" id="sourceStatus">Render Server ও Firebase থেকে লিংক লোড হচ্ছে...</p>
+      <div class="field-group">
+        <input type="text" id="searchInput" placeholder="নাম বা ক্যাটাগরি দিয়ে খুঁজুন..." />
+        <select id="categoryFilter">
+          <option value="all">সব ক্যাটাগরি</option>
+          <option value="general">General</option>
+          <option value="featured">Featured</option>
+          <option value="archive">Archive</option>
+        </select>
+      </div>
+    </section>
+
+    <section id="videoGrid" class="grid"></section>
+  </main>
+
+  <script type="module">
+    import { db } from "../assets/js/firebase-config.js";
+    import { collection, query, orderBy, getDocs } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import {
+      watchAuthAndRole, isBackendConfigured, apiRequest, makeFallbackThumb, escapeHtml
+    } from "../assets/js/common.js";
+
+    let allVideos = [];
+
+    watchAuthAndRole(({ user, role }) => {
+      const authLink = document.getElementById("authActionLink");
+      if (user) {
+        authLink.textContent = `${role.toUpperCase()} Account`;
+        authLink.href = "../profile/index.html";
+      } else {
+        authLink.textContent = "Login";
+        authLink.href = "../login/index.html";
+      }
+    });
+
+    async function loadVideos() {
+      const grid = document.getElementById("videoGrid");
+      const status = document.getElementById("sourceStatus");
+      try {
+        if (isBackendConfigured()) {
+          const data = await apiRequest("/api/videos");
+          allVideos = data.videos || [];
+          status.textContent = "Render Backend API থেকে লাইভ ডাটা লোড হয়েছে।";
+        } else {
+          const q = query(collection(db, "videos"), orderBy("createdAt", "desc"));
+          const snap = await getDocs(q);
+          allVideos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+          status.textContent = "Firebase Firestore থেকে ডাটা লোড হয়েছে (Render URL সেট করলে Render API ব্যবহৃত হবে)।";
+        }
+        renderVideos();
+      } catch (err) {
+        status.className = "msg err";
+        status.textContent = `ডাটা লোড এরর: ${err.message}`;
+        grid.innerHTML = "";
+      }
+    }
+
+    function renderVideos() {
+      const grid = document.getElementById("videoGrid");
+      const term = document.getElementById("searchInput").value.trim().toLowerCase();
+      const cat = document.getElementById("categoryFilter").value;
+
+      const filtered = allVideos.filter(v => {
+        const matchCat = cat === "all" || (v.category || "general") === cat;
+        const matchTerm = !term ||
+          (v.title || "").toLowerCase().includes(term) ||
+          (v.category || "").toLowerCase().includes(term);
+        return matchCat && matchTerm;
+      });
+
+      if (!filtered.length) {
+        grid.innerHTML = `<p class="msg">কোনো লিংক পাওয়া যায়নি।</p>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(v => `
+        <article class="card">
+          <img src="${v.thumbnail || makeFallbackThumb(v.title)}" alt="Thumbnail" class="thumb" onerror="this.src='${makeFallbackThumb(v.title)}'" />
+          <div class="card-body">
+            <div>
+              <div class="card-title">${escapeHtml(v.title)}</div>
+              <div class="card-meta">Category: ${escapeHtml(v.category || "general")}</div>
+            </div>
+            <div class="card-actions">
+              <a href="${escapeHtml(v.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open Link ↗</a>
+            </div>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    document.getElementById("searchInput").addEventListener("input", renderVideos);
+    document.getElementById("categoryFilter").addEventListener("change", renderVideos);
+    loadVideos();
+  </script>
+</body>
+</html>
